@@ -62,6 +62,29 @@ describe('ScheduleService', () => {
     expect(first).toBe(second);
   });
 
+  it('shares the request with listeners that refresh while loading is announced', async () => {
+    let calls = 0;
+    const service = new ScheduleService(cacheFile(), () => '231-321', (group) => {
+      calls += 1;
+      return site(group);
+    });
+    let listenerRefresh: ReturnType<typeof service.refresh> | undefined;
+    let askedDuringLoad = false;
+    service.onChange(({ loading }) => {
+      if (!loading || askedDuringLoad) return;
+      askedDuringLoad = true;
+      listenerRefresh = service.refresh();
+    });
+    const refresh = service.refresh();
+    try {
+      await refresh;
+      expect(listenerRefresh).toBe(refresh);
+      expect(calls).toBe(1);
+    } finally {
+      service.stop();
+    }
+  });
+
   it('goes again when the group changes while a request is in flight', async () => {
     let group = '231-321';
     const asked: string[] = [];

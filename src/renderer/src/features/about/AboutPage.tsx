@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink, FileText, RefreshCw, ShieldCheck } from 'lucide-react';
-import { APP_NAME, type AppInfo, type RecorderStatus, type UpdateState } from '@shared/types';
+import { APP_NAME, type AppInfo, type RecorderStatus, type UpdateMode, type UpdateState } from '@shared/types';
 import { useAction, useNow } from '../../shared/hooks';
 import { Button, ErrorText, Logo } from '../../shared/ui';
 import { ReleaseNotes } from './ReleaseNotes';
@@ -21,15 +21,15 @@ function UpdateStatus({ update }: { update: UpdateState }) {
   );
 }
 
-export function AboutPage({ update, status }: { update: UpdateState | null; status: RecorderStatus | null }) {
+export function AboutPage({ update, status, updateMode }: { update: UpdateState | null; status: RecorderStatus | null; updateMode: UpdateMode }) {
   const [info, setInfo] = useState<AppInfo | null>(null);
   useEffect(() => {
-    void window.api.getInfo().then(setInfo);
+    void window.api.getInfo().then(setInfo, () => undefined);
   }, []);
 
   return (
     <div className="page about">
-      <UpdateBanner update={update} status={status} />
+      <UpdateBanner update={update} status={status} mode={updateMode} />
       <WhatsNew update={update} />
       <div className="about-hero">
         <Logo size={88} />

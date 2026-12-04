@@ -67,7 +67,7 @@ export function App() {
         {page === 'schedule' && <SchedulePage settings={settings} status={status} />}
         {page === 'recordings' && <RecordingsPage folder={settings.folder} />}
         {page === 'settings' && <SettingsPage settings={settings} />}
-        {page === 'about' && <AboutPage update={update} status={status} />}
+        {page === 'about' && <AboutPage update={update} status={status} updateMode={settings.updates} />}
       </main>
     </div>
   );

@@ -7,8 +7,8 @@
 | 🍎 **macOS** на Intel | [**MosPolytech-Records-x64.dmg**](https://github.com/set-night/mospolytech-records/releases/download/{{VERSION}}/MosPolytech-Records-x64.dmg) | — |
 | 🐧 **Linux** | [**AppImage**](https://github.com/set-night/mospolytech-records/releases/download/{{VERSION}}/MosPolytech-Records-x86_64.AppImage) — дальше обновляется сам | [.deb для Ubuntu/Debian](https://github.com/set-night/mospolytech-records/releases/download/{{VERSION}}/MosPolytech-Records-amd64.deb) — обновления вручную |
 
-> Сборки не подписаны платным сертификатом. Windows: «Подробнее → Выполнить в любом случае».
-> macOS: правый клик по приложению → «Открыть». Подробности — в [README](https://github.com/set-night/mospolytech-records#частые-вопросы).
+Если система предупреждает об установщике, сверьте SHA-256 с таблицей ниже. При сообщении об угрозе укажите
+название антивируса, текст срабатывания и имя файла в [отчёте об ошибке](https://github.com/set-night/mospolytech-records/issues/new/choose).
 
 ## Как обновиться
 

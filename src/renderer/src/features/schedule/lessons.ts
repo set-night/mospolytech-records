@@ -2,11 +2,11 @@ import { JOIN_LEAD, type Lesson, type Settings } from '@shared/types';
 
 export type LessonState = 'live' | 'record' | 'off' | 'nolink' | 'past';
 
-export function lessonState(lesson: Lesson, settings: Settings, now: number): LessonState {
+export function lessonState(lesson: Lesson, settings: Pick<Settings, 'disabledSubjects'>, now: number): LessonState {
   if (lesson.endsAt <= now) return 'past';
   if (!lesson.link) return 'nolink';
   if (settings.disabledSubjects.includes(lesson.subjectKey)) return 'off';
-  return lesson.startsAt - JOIN_LEAD <= now ? 'live' : 'record';
+  return lesson.startsAt <= now ? 'live' : 'record';
 }
 
 /** "Record now" is offered while the lesson's join window is open. */

@@ -84,7 +84,8 @@ export class SettingsStore {
   /** Validates untrusted input (it comes from the renderer) before saving. */
   update(patch: unknown): Settings {
     const parsed = patchSchema.parse(patch);
-    const next = this.normalize({ ...this.value, ...parsed });
+    const changes = Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined));
+    const next = this.normalize({ ...this.value, ...changes });
     // Disk first: if the write fails, the app must not run on settings that are gone after a restart.
     mkdirSync(dirname(this.file), { recursive: true });
     const temp = `${this.file}.tmp`;

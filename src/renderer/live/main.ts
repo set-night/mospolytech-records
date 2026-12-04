@@ -86,7 +86,7 @@ screen.addEventListener('click', () => toggleScreen());
 chat.addEventListener('submit', (event) => {
   event.preventDefault();
   const text = message.value.trim();
-  if (!text) return;
+  if (!text || message.disabled) return;
   message.disabled = true;
   say('Отправляю…');
   window.live.sendChat(text)

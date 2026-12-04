@@ -55,10 +55,10 @@ export function takeHiddenMark(file: string, now = Date.now()): boolean {
   let left: number;
   try {
     left = Number(readFileSync(file, 'utf8'));
+    rmSync(file, { force: true });
   } catch {
     return false;
   }
-  rmSync(file, { force: true });
   return Number.isFinite(left) && now - left >= 0 && now - left < HIDDEN_MARK_TTL;
 }
 

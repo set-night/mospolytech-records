@@ -97,6 +97,7 @@ export class Updater {
 
   /** Asks GitHub for the latest release. Never throws: a failure is told in `error` of the state. */
   check(): Promise<UpdateState> {
+    if (this.stopped) return Promise.resolve(this.state());
     this.checking ??= this.run().finally(() => {
       this.checking = null;
     });
@@ -117,6 +118,7 @@ export class Updater {
         percent: null,
         error: 'Не удалось скачать обновление. Попробую ещё раз позже — или скачай установщик вручную',
       });
+      this.again();
     }
   }
 
@@ -132,8 +134,17 @@ export class Updater {
    */
   install(restart: boolean): boolean {
     if (this.value.stage !== 'ready') return false;
-    this.native().quitAndInstall(true, restart);
-    return true;
+    const engine = this.native();
+    // electron-updater reports synchronous installer failures as events and returns void.
+    let failed = false;
+    const onError = () => { failed = true; };
+    engine.once('error', onError);
+    try {
+      engine.quitAndInstall(true, restart);
+      return !failed;
+    } finally {
+      engine.off('error', onError);
+    }
   }
 
   dismissWhatsNew(): void {
@@ -169,10 +180,16 @@ export class Updater {
         checkedAt,
         error: null,
       };
-      if (!this.self || !(await this.confirmed())) {
+      if (!this.self) {
         this.set({ ...found, stage: 'manual' });
         return this.state();
       }
+      if (!(await this.confirmed(release.version))) {
+        this.again();
+        this.set({ ...found, stage: 'manual' });
+        return this.state();
+      }
+      if (this.stopped) return this.state();
       this.set({ ...found, stage: 'available' });
       this.resume();
     } catch (error) {
@@ -189,10 +206,10 @@ export class Updater {
    * electron-updater reads its own manifest (`latest*.yml`) from the release; only what it
    * agrees to download is offered as a one-click update, anything else as a plain link.
    */
-  private async confirmed(): Promise<boolean> {
+  private async confirmed(version: string): Promise<boolean> {
     try {
       const result = await this.native().checkForUpdates();
-      return result?.isUpdateAvailable === true;
+      return result?.isUpdateAvailable === true && result.updateInfo.version === version;
     } catch (error) {
       logError('Updater: the update manifest could not be read', error);
       return false;
@@ -229,6 +246,7 @@ export class Updater {
     // Downloading and installing are our calls: never during a lesson, never by surprise.
     engine.autoDownload = false;
     engine.autoInstallOnAppQuit = false;
+    engine.disableWebInstaller = true;
     engine.logger = {
       info: (message?: unknown) => logInfo(`Updater: ${String(message)}`),
       warn: (message?: unknown) => logInfo(`Updater: ${String(message)}`),

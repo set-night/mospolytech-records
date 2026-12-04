@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { getJson, NetError } from '../net';
 
 const BASE = 'https://rasp.dmami.ru';
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const dateSchema = z.iso.date();
 const WEBINAR_HOSTS = ['my.mts-link.ru', 'events.webinar.ru', 'my.webinar.ru'];
 
 export class ScheduleError extends Error {}
@@ -36,23 +36,24 @@ export interface ParsedSchedule {
 const auditory = z.object({ title: z.string().catch('') });
 const lessonSchema = z.object({
   sbj: z.string().min(1),
-  df: z.string().regex(DATE),
-  dt: z.string().regex(DATE),
-  teacher: z.string().nullish(),
-  type: z.string().nullish(),
-  location: z.string().nullish(),
+  df: dateSchema,
+  dt: dateSchema,
+  teacher: z.string().nullish().catch(null),
+  type: z.string().nullish().catch(null),
+  location: z.string().nullish().catch(null),
   shortRooms: z.array(z.string()).nullish().catch(null),
   auditories: z.array(auditory).nullish().catch(null),
   e_link: z.string().nullish().catch(null),
 });
+const daySchema = z.record(z.string(), z.unknown()).or(z.array(z.unknown()));
 const responseSchema = z.object({
   status: z.string(),
   message: z.string().optional(),
-  grid: z.record(z.string(), z.record(z.string(), z.array(z.unknown())).or(z.array(z.unknown()))).optional(),
+  grid: z.record(z.string(), z.unknown()).optional(),
   group: z.object({
     title: z.string(),
-    dateFrom: z.string().regex(DATE).nullish(),
-    dateTo: z.string().regex(DATE).nullish(),
+    dateFrom: dateSchema.nullish().catch(null),
+    dateTo: dateSchema.nullish().catch(null),
     evening: z.coerce.number().int().min(0).max(2).catch(0),
   }).optional(),
 });
@@ -108,25 +109,38 @@ export function parseSchedule(value: unknown): ParsedSchedule {
   }
   const { group, grid } = body.data;
   const entries: ScheduleEntry[] = [];
-  for (const [day, slots] of Object.entries(grid)) {
+  let malformedGrid = false;
+  for (const [day, rawSlots] of Object.entries(grid)) {
     const weekday = /^[1-7]$/.test(day) ? Number(day) : null;
-    const date = DATE.test(day) ? day : null;
+    const date = dateSchema.safeParse(day).data ?? null;
     if (weekday === null && date === null) continue;
+    const slots = daySchema.safeParse(rawSlots).data;
+    if (!slots) {
+      malformedGrid = true;
+      continue;
+    }
     const cells = Array.isArray(slots) ? Object.fromEntries(slots.map((cell, index) => [String(index + 1), cell])) : slots;
     for (const [slotKey, lessons] of Object.entries(cells)) {
-      if (!/^[1-7]$/.test(slotKey) || !Array.isArray(lessons)) continue;
+      if (!/^[1-7]$/.test(slotKey)) continue;
+      if (!Array.isArray(lessons)) {
+        malformedGrid = true;
+        continue;
+      }
       for (const raw of lessons) {
         const lesson = lessonSchema.safeParse(raw);
         if (!lesson.success) continue;
         const data = lesson.data;
+        const subject = plain(data.sbj);
+        if (!subject) continue;
         entries.push({
           weekday, date, slot: Number(slotKey), from: data.df, to: data.dt,
-          subject: plain(data.sbj), type: plain(data.type ?? ''), teacher: plain(data.teacher ?? ''),
+          subject, type: plain(data.type ?? ''), teacher: plain(data.teacher ?? ''),
           rooms: lessonRooms(data), link: lessonLink(data),
         });
       }
     }
   }
+  if (malformedGrid && !entries.length) throw new ScheduleError('Сайт расписания вернул неожиданный ответ');
   const dates = entries.flatMap((entry) => [entry.from, entry.to]).sort();
   return {
     title: group.title,

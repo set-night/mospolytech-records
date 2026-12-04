@@ -30,10 +30,10 @@
     "check": "npm run lint && npm run typecheck && npm test",
     "icons": "node scripts/icons.mjs",
     "pack": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder",
-    "dist:win": "npm run build && electron-builder --win",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "dist:linux": "npm run build && electron-builder --linux"
+    "dist": "npm run build && node scripts/dist.mjs",
+    "dist:win": "npm run dist -- --win",
+    "dist:mac": "npm run dist -- --mac",
+    "dist:linux": "npm run dist -- --linux"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
@@ -45,19 +45,23 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.2.1",
-    "electron": "^45.2.3",
-    "electron-builder": "^26.18.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.1",
     "electron-vite": "^6.0.0",
-    "eslint": "^10.14.0",
+    "eslint": "^10.16.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
     "lucide-react": "^1.70.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.72.1",
+    "typescript-eslint": "^8.74.0",
     "vite": "^8.3.6",
     "vitest": "^5.1.0"
+  },
+  "overrides": {
+    "minimatch@>=9 <11": "^11.0.10",
+    "tar@^7": "^8.1.2"
   },
   "allowScripts": {
     "electron-winstaller": true,

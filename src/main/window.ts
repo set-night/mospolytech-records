@@ -86,6 +86,6 @@ export class MainWindow {
       this.reloadedAt = now;
       void loadPage(window, 'index').catch((error: unknown) => logError('Could not reload the window', error));
     });
-    void loadPage(window, 'index', page);
+    void loadPage(window, 'index', page).catch((error: unknown) => logError('Could not load the window', error));
   }
 }

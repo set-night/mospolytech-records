@@ -1,11 +1,17 @@
 import { Download, RefreshCw } from 'lucide-react';
-import type { RecorderStatus, UpdateState } from '@shared/types';
+import type { RecorderStatus, UpdateMode, UpdateState } from '@shared/types';
 import { useAction } from '../../shared/hooks';
 import { Button, ErrorText } from '../../shared/ui';
 import { isNews } from './update';
 
+const AVAILABLE_HINT: Record<UpdateMode, string> = {
+  auto: 'Обновление скачается в фоне. Оно установится, когда приложение свёрнуто и нет записи.',
+  ask: 'Обновление скачается в фоне. Чтобы установить его, перезапусти приложение после загрузки.',
+  notify: 'Нажми «Скачать», чтобы загрузить обновление.',
+};
+
 /** A new version: what is going on with it and the one button that moves it forward. */
-export function UpdateBanner({ update, status }: { update: UpdateState | null; status: RecorderStatus | null }) {
+export function UpdateBanner({ update, status, mode }: { update: UpdateState | null; status: RecorderStatus | null; mode: UpdateMode }) {
   const download = useAction(() => window.api.downloadUpdate());
   const install = useAction(() => window.api.installUpdate());
   if (!isNews(update)) return null;
@@ -32,7 +38,7 @@ export function UpdateBanner({ update, status }: { update: UpdateState | null; s
         <div>
           <strong>Версия {version} готова к установке</strong>
           <span className="muted small">
-            {busy ? 'Идёт пара — обновлю после неё.' : 'Перезапусти приложение — займёт пару секунд, записи и настройки останутся.'}
+            {busy ? 'Перезапустить приложение можно после пары.' : 'Перезапусти приложение, чтобы установить обновление.'}
           </span>
           <ErrorText>{install.error}</ErrorText>
         </div>
@@ -48,7 +54,7 @@ export function UpdateBanner({ update, status }: { update: UpdateState | null; s
         <div>
           <strong>Вышла версия {version}</strong>
           <span className="muted small">
-            {busy ? 'Скачаю, когда закончится пара — чтобы не мешать записи.' : `У тебя ${update.current}. Обновление скачается в фоне, а установится по твоей кнопке.`}
+            {busy ? 'Скачать обновление можно после пары.' : `У тебя ${update.current}. ${AVAILABLE_HINT[mode]}`}
           </span>
           <ErrorText>{update.error ?? download.error}</ErrorText>
         </div>

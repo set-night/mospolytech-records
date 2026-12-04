@@ -12,6 +12,11 @@ on:
         description: Release tag, like v0.2.0
         required: true
         type: string
+    secrets:
+      WIN_CSC_LINK:
+        required: false
+      WIN_CSC_KEY_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -47,8 +52,43 @@ jobs:
             exit 1
           fi
       - run: npm ci
-      - run: npm test
+      - run: npm run check
       - run: npm run dist -- --publish never
+        if: runner.os != 'Windows'
+      - name: Build and verify Windows installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          REQUIRE_WINDOWS_SIGNATURE: ${{ vars.REQUIRE_WINDOWS_SIGNATURE }}
+        run: |
+          $sign = -not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)
+          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD)
+          if ($sign -ne $hasPassword -or ($env:REQUIRE_WINDOWS_SIGNATURE -eq 'true' -and -not $sign)) {
+            throw 'Set both Windows code-signing secrets before building a signed release.'
+          }
+
+          $builderArgs = @('--publish', 'never')
+          if ($sign) { $builderArgs += '-c.win.forceCodeSigning=true' }
+          npm.cmd run dist -- @builderArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($sign) {
+            $files = @(
+              'dist/MosPolytech-Records-Setup-x64.exe'
+              'dist/MosPolytech-Records-x64.msi'
+              'dist/win-unpacked/MosPolytech Records.exe'
+            )
+            foreach ($file in $files) {
+              $signature = Get-AuthenticodeSignature -LiteralPath $file
+              if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
+                throw "Missing or invalid timestamped Authenticode signature on $file ($($signature.Status))"
+              }
+            }
+          } else {
+            Write-Host '::warning::Windows installers were built without a publisher certificate.'
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.os }}
@@ -66,6 +106,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v8
         with:
           path: installers
@@ -73,10 +115,13 @@ jobs:
       - name: Checksums
         working-directory: installers
         run: |
-          ls -la
-          # Installers only: blockmaps and latest*.yml are for the updater, not for people.
-          # A missing installer fails the step instead of publishing an incomplete list.
-          sha256sum MosPolytech-Records-*.{exe,msi,dmg,AppImage,deb} > SHA256SUMS.txt
+          for updater_file in latest.yml latest-linux.yml latest-mac.yml MosPolytech-Records-Setup-x64.exe.blockmap; do
+            test -s "$updater_file"
+          done
+          sha256sum \
+            MosPolytech-Records-Setup-x64.exe MosPolytech-Records-x64.msi \
+            MosPolytech-Records-arm64.dmg MosPolytech-Records-x64.dmg \
+            MosPolytech-Records-x86_64.AppImage MosPolytech-Records-amd64.deb > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Attach installers
         env:
@@ -86,15 +131,15 @@ jobs:
           sed -e "s/{{VERSION}}/$TAG/g" \
             -e '/{{CHECKSUMS}}/{r installers/SHA256SUMS.txt' -e 'd' -e '}' \
             .github/release-notes.md > download.md
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            # Created by the Release PR workflow: its changelog goes first, the downloads after it.
-            gh release upload "$TAG" installers/* --clobber
-            gh release view "$TAG" --json body --jq .body > changelog.md
-            # A re-run finds the body already put together.
-            if ! grep -q '^## Скачать' changelog.md; then
-              { cat changelog.md; printf '\n\n'; cat download.md; } > notes.md
-              gh release edit "$TAG" --title "MosPolytech Records $TAG" --notes-file notes.md
+          if gh release view "$TAG" --json isDraft,body > release.json; then
+            if [ "$(jq -r .isDraft release.json)" != true ]; then
+              echo "Release $TAG is already published."
+              exit 0
             fi
+            jq -r .body release.json > changelog.md
+            { cat changelog.md; printf '\n\n'; cat download.md; } > notes.md
+            gh release upload "$TAG" installers/* --clobber
+            gh release edit "$TAG" --title "MosPolytech Records $TAG" --notes-file notes.md --draft=false --verify-tag
           else
             gh release create "$TAG" installers/* \
               --title "MosPolytech Records $TAG" \

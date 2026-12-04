@@ -1,8 +1,11 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { desktopExec, leaveHiddenMark, takeHiddenMark } from '../src/main/autostart';
+
+// These functions use the real filesystem and never need the Electron process.
+vi.mock('electron', () => ({}));
 
 describe('desktopExec', () => {
   it('quotes the path so spaces survive', () => {

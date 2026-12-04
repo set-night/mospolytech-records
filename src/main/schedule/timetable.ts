@@ -32,12 +32,6 @@ export function weekday(date: string): number {
   return day === 0 ? 7 : day;
 }
 
-function addDays(date: string, days: number): string {
-  const value = new Date(`${date}T00:00:00Z`);
-  value.setUTCDate(value.getUTCDate() + days);
-  return value.toISOString().slice(0, 10);
-}
-
 function lessonId(date: string, slot: number, key: string, type: string): string {
   return createHash('sha1').update(JSON.stringify([date, slot, key, type])).digest('hex').slice(0, 16);
 }
@@ -67,10 +61,14 @@ export function buildLessons(schedule: ParsedSchedule): Lesson[] {
     if (entry.weekday === null) continue;
     const from = schedule.dateFrom && schedule.dateFrom > entry.from ? schedule.dateFrom : entry.from;
     const to = schedule.dateTo && schedule.dateTo < entry.to ? schedule.dateTo : entry.to;
-    let date = from;
     // Step to the entry's weekday, then by whole weeks.
-    for (let shift = 0; shift < 7 && weekday(date) !== entry.weekday; shift++) date = addDays(date, 1);
-    for (; date <= to; date = addDays(date, 7)) add(date, entry);
+    const date = new Date(`${from}T00:00:00Z`);
+    const end = Date.parse(`${to}T00:00:00Z`);
+    const shift = (entry.weekday - weekday(from) + 7) % 7;
+    date.setUTCDate(date.getUTCDate() + shift);
+    for (; date.getTime() <= end; date.setUTCDate(date.getUTCDate() + 7)) {
+      add(date.toISOString().slice(0, 10), entry);
+    }
   }
   return [...lessons.values()].sort((a, b) => a.startsAt - b.startsAt || a.subject.localeCompare(b.subject, 'ru'));
 }
