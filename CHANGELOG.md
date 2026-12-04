@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.1](https://github.com/set-night/mospolytech-records/compare/v0.4.0...v0.4.1) (2026-12-04)
+
+
+### Исправления
+
+* **linux:** приложение запускается из пакета .deb с песочницей Chromium ([730f12a](https://github.com/set-night/mospolytech-records/commit/730f12abadf5dce84e47fa21e543d65950c17036))
+* **recorder:** сохраняется доступная часть записи, а после сбоя запись продолжается новым файлом ([730f12a](https://github.com/set-night/mospolytech-records/commit/730f12abadf5dce84e47fa21e543d65950c17036))
+* **recordings:** автоочистка сохраняет заменённые и импортированные видео ([730f12a](https://github.com/set-night/mospolytech-records/commit/730f12abadf5dce84e47fa21e543d65950c17036))
+* **schedule:** при ошибке в расписании показываются исправные пары или последняя сохранённая версия ([730f12a](https://github.com/set-night/mospolytech-records/commit/730f12abadf5dce84e47fa21e543d65950c17036))
+* **updates:** приложение повторяет проверку обновления и учитывает выбранный режим при выходе ([730f12a](https://github.com/set-night/mospolytech-records/commit/730f12abadf5dce84e47fa21e543d65950c17036))
+
 ## [0.4.0](https://github.com/set-night/mospolytech-records/compare/v0.3.1...v0.4.0) (2026-11-15)
 
 
