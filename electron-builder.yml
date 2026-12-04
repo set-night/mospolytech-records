@@ -18,6 +18,8 @@ extraResources:
 
 win:
   icon: resources/icons/512x512.png
+  signtoolOptions:
+    signingHashAlgorithms: [sha256]
   target:
     - target: nsis
       arch: [x64]
@@ -49,6 +51,9 @@ dmg:
 
 linux:
   syncDesktopName: true
+  desktop:
+    entry:
+      Name: MosPolytech Records
   icon: resources/icons/512x512.png
   category: Education
   maintainer: set-night <set-night@users.noreply.github.com>

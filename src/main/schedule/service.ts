@@ -87,7 +87,8 @@ export class ScheduleService {
 
   /** Loads the timetable of the current group; concurrent calls share one request. */
   refresh(): Promise<ScheduleState> {
-    this.pending ??= this.load().finally(() => { this.pending = null; });
+    // A loading listener (such as the recorder looking for a missing link) can also request a refresh.
+    this.pending ??= Promise.resolve().then(() => this.load()).finally(() => { this.pending = null; });
     return this.pending;
   }
 

@@ -1,4 +1,5 @@
-import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
+import { closeSync, createWriteStream, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync, type Stats, type WriteStream } from 'node:fs';
+import { finished } from 'node:stream/promises';
 import { app, BrowserWindow, ipcMain, session, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { CAPTURE_CHANNELS, type CaptureOptions } from '@shared/capture';
 import { chatText, LIVE_CHANNELS } from '@shared/live';
@@ -22,6 +23,13 @@ export interface SessionConfig {
   stopAt: number;
 }
 
+interface RecordingPart {
+  file: string;
+  stream: WriteStream;
+  meta: RecordingMeta;
+  identity: Stats;
+}
+
 const QUALITY: Record<Quality, CaptureOptions> = {
   low: { frameRate: 15, videoBitsPerSecond: 800_000, audioBitsPerSecond: 96_000 },
   medium: { frameRate: 25, videoBitsPerSecond: 1_500_000, audioBitsPerSecond: 128_000 },
@@ -32,6 +40,7 @@ const CAPTURE_PARTITION = 'mpr-capture';
 const SECOND = 1000;
 /** A capture page that has not started writing by then is opened again. */
 const CAPTURE_START_TIMEOUT = 30 * SECOND;
+const CAPTURE_STOP_TIMEOUT = 10 * SECOND;
 const LOADING: Probe = { state: 'loading', text: '' };
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -51,16 +60,17 @@ export class RecordingSession {
   private capture: BrowserWindow | null = null;
   private viewer: BrowserWindow | null = null;
   private chatting = false;
-  private stream: WriteStream | null = null;
-  private meta: RecordingMeta | null = null;
+  private output: RecordingPart | null = null;
   private part = 0;
   private recorded = false;
   private timer: NodeJS.Timeout | null = null;
   private stopping: Promise<void> | null = null;
   private captureOpenedAt = 0;
+  private captureMime: string | null = null;
+  private captureError: string | null = null;
   /** The capture being closed; every caller waits for the same one. */
   private captureStop: Promise<void> | null = null;
-  private onCaptureStopped: (() => void) | null = null;
+  private onCaptureStopped: ((flushed: boolean) => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly finished: Promise<void>;
   private resolveFinished!: () => void;
@@ -73,7 +83,6 @@ export class RecordingSession {
   private clicks = 0;
   private ended = 0;
   private leaveMissing = 0;
-  private leaveHidden = 0;
 
   private readonly handlers: Record<string, (event: IpcMainEvent, ...args: unknown[]) => void>;
 
@@ -111,7 +120,8 @@ export class RecordingSession {
       return this.sendChat(chatText(text));
     });
     session.fromPartition(CAPTURE_PARTITION).setDisplayMediaRequestHandler((_request, callback) => {
-      const frame = this.meeting?.webContents.mainFrame;
+      const meeting = this.meeting;
+      const frame = meeting && !meeting.isDestroyed() ? meeting.webContents.mainFrame : null;
       // Capturing the frame (not the screen) also keeps its audio off the speakers.
       if (frame) callback({ video: frame, audio: frame });
       else callback({});
@@ -176,7 +186,11 @@ export class RecordingSession {
     viewer.webContents.on('will-navigate', (event) => event.preventDefault());
     viewer.on('closed', () => { if (this.viewer === viewer) this.viewer = null; });
     this.viewer = viewer;
-    void loadPage(viewer, 'live', encodeURIComponent(this.config.lesson.subject)).catch(() => undefined);
+    void loadPage(viewer, 'live', encodeURIComponent(this.config.lesson.subject)).catch((error: unknown) => {
+      if (viewer.isDestroyed()) return;
+      logError('Could not open the lesson viewer', error);
+      viewer.destroy();
+    });
   }
 
   /** Types a message into the room's chat under the recorder's name. */
@@ -218,15 +232,24 @@ export class RecordingSession {
     const after = await this.chatProbe();
     if (opened && after.toggle) this.mouseClick(after.toggle.x, after.toggle.y);
     // The room clears the field once the message is posted.
-    if (after.input?.text) throw new Error('Сообщение не отправилось — возможно, чат закрыт для слушателей');
+    if (after.input?.text !== '') throw new Error('Не удалось подтвердить отправку сообщения');
   }
 
   private async chatProbe(): Promise<ChatProbe> {
-    const empty: ChatProbe = { input: null, toggle: null, send: null };
     const contents = this.meeting?.webContents;
-    if (!contents || contents.isDestroyed()) return empty;
-    const result = contents.executeJavaScript(chatScript()) as Promise<ChatProbe>;
-    return result.catch(() => empty);
+    const unavailable = 'Не удалось связаться с чатом вебинара';
+    if (!contents || contents.isDestroyed() || this.stopping) throw new Error(unavailable);
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(unavailable)), 10 * SECOND);
+    });
+    try {
+      return await Promise.race([contents.executeJavaScript(chatScript()) as Promise<ChatProbe>, timeout]);
+    } catch {
+      throw new Error(unavailable);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private fromViewer(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindow | null {
@@ -273,6 +296,7 @@ export class RecordingSession {
   }
 
   private reload(message: string): void {
+    if (this.stopping) return;
     this.update('joining', message);
     if (!this.meeting || this.meeting.isDestroyed()) this.openMeeting();
     else this.navigate();
@@ -321,17 +345,17 @@ export class RecordingSession {
     }
 
     if (this.capture) {
-      if (!this.stream && now - this.captureOpenedAt > CAPTURE_START_TIMEOUT) {
+      if (!this.output && now - this.captureOpenedAt > CAPTURE_START_TIMEOUT) {
         await this.stopCapture('partial', null);
-        this.update('joining', 'Запись не началась, пробую ещё раз');
+        if (!this.stopping) this.update('joining', 'Запись не началась, пробую ещё раз');
         return;
       }
+      if (probe.state !== 'ended') this.ended = 0;
       if (probe.state === 'joined') {
         this.leaveMissing = 0;
-        this.leaveHidden = probe.leaveVisible ? 0 : this.leaveHidden + 1;
-        // The control bar hides itself sometimes; only a long absence means we were kicked.
-        if (this.leaveHidden < 8) return;
+        return;
       } else if (probe.state === 'ended') {
+        this.leaveMissing = 0;
         this.ended += 1;
         if (this.ended >= 3) await this.stop('Вебинар завершён');
         return;
@@ -413,9 +437,14 @@ export class RecordingSession {
     });
     this.capture = capture;
     this.captureOpenedAt = Date.now();
+    this.captureMime = null;
+    this.captureError = null;
     this.leaveMissing = 0;
-    this.leaveHidden = 0;
-    capture.webContents.on('render-process-gone', () => void this.stopCapture('partial', 'Сбой записи'));
+    capture.webContents.on('render-process-gone', () => {
+      if (this.capture !== capture) return;
+      this.onCaptureStopped?.(false);
+      this.interruptCapture('Сбой записи', false);
+    });
     try {
       await loadPage(capture, 'capture');
       capture.webContents.send(CAPTURE_CHANNELS.start, QUALITY[this.config.quality]);
@@ -430,8 +459,14 @@ export class RecordingSession {
   }
 
   private onStarted(mime: string): void {
-    // One capture page reports once; anything else would start a second file.
-    if (this.stream || this.stopping) return;
+    if (this.captureMime !== null || this.stopping) return;
+    this.captureMime = mime;
+    // The capture keeps the sound off the speakers by itself.
+    if (this.meeting && !this.meeting.isDestroyed()) this.meeting.webContents.setAudioMuted(false);
+  }
+
+  /** Wait for media before creating a library entry, including for short or failed captures. */
+  private openFile(mime: string): void {
     const { lesson, folder } = this.config;
     try {
       mkdirSync(folder, { recursive: true });
@@ -451,81 +486,115 @@ export class RecordingSession {
         status: 'recording',
         note: null,
       };
-      writeMeta(folder, file, meta);
-      const stream = createWriteStream(file);
-      stream.on('error', (error) => this.fail('Не удалось записать файл: проверь место на диске', error));
-      this.stream = stream;
+      // A file placed in the folder after freePath must never be overwritten.
+      const fd = openSync(file, 'wx');
+      let identity: Stats | undefined;
+      try {
+        identity = fstatSync(fd);
+        writeMeta(folder, file, meta, identity);
+        const stream = createWriteStream(file, { fd });
+        stream.on('error', (error) => this.fail('Не удалось записать файл: проверь место на диске', error));
+        this.output = { file, stream, meta, identity };
+      } catch (error) {
+        closeSync(fd);
+        const current = lstatSync(file, { throwIfNoEntry: false });
+        if (current && identity && current.ino === identity.ino && current.birthtimeMs === identity.birthtimeMs) unlinkSync(file);
+        throw error;
+      }
       this.part += 1;
       this.file = file;
       this.since = since;
-      this.meta = meta;
       this.recorded = true;
     } catch (error) {
+      this.captureMime = null;
       this.fail('Не удалось создать файл записи: проверь папку в настройках', error);
       return;
     }
-    // The capture keeps the sound off the speakers by itself.
-    this.meeting?.webContents.setAudioMuted(false);
-    this.update('recording', null);
+    if (!this.stopping && !this.captureStop) this.update('recording', null);
   }
 
   /** The disk or the folder let us down: retrying would only fail the same way. */
   private fail(message: string, error: unknown): void {
+    this.captureError = message;
     logError(message, error);
     void this.stop(message, 'partial');
   }
 
   private onChunk(data: ArrayBuffer): void {
-    this.stream?.write(Buffer.from(data));
+    if (this.captureMime === null || !data.byteLength) return;
+    if (!this.output) this.openFile(this.captureMime);
+    this.output?.stream.write(Buffer.from(data));
   }
 
   /** Fired after a requested stop, or by itself when the captured page went away. */
   private onStopped(): void {
-    if (this.onCaptureStopped) this.onCaptureStopped();
-    else void this.stopCapture('partial', 'Запись прервалась');
+    if (this.onCaptureStopped) this.onCaptureStopped(true);
+    else this.interruptCapture('Запись прервалась', false);
   }
 
   private onCaptureError(message: string): void {
     logError(`Capture failed: ${message}`);
-    this.update('joining', `Ошибка записи: ${message}`);
-    void this.stopCapture('partial', message);
+    this.interruptCapture(`Ошибка записи: ${message}`);
+  }
+
+  private interruptCapture(message: string, flush = true): void {
+    this.captureError = message;
+    if (!this.stopping) this.update('joining', message);
+    void this.stopCapture('partial', message, flush);
   }
 
   /** Closes the capture page and the current part; concurrent calls share one run. */
-  private stopCapture(status: 'done' | 'partial', note: string | null): Promise<void> {
-    this.captureStop ??= this.finishCapture(status, note).finally(() => { this.captureStop = null; });
+  private stopCapture(status: 'done' | 'partial', note: string | null, flush = true): Promise<void> {
+    this.captureStop ??= this.finishCapture(status, note, flush).finally(() => { this.captureStop = null; });
     return this.captureStop;
   }
 
-  private async finishCapture(status: 'done' | 'partial', note: string | null): Promise<void> {
+  private async finishCapture(status: 'done' | 'partial', note: string | null, flush: boolean): Promise<void> {
     const capture = this.capture;
     if (!capture) return;
-    try {
-      if (this.stream && !capture.isDestroyed()) {
-        // Let MediaRecorder flush its last fragment.
-        await new Promise<void>((resolve) => {
-          const timeout = setTimeout(resolve, 10 * SECOND);
-          this.onCaptureStopped = () => { clearTimeout(timeout); resolve(); };
-          capture.webContents.send(CAPTURE_CHANNELS.stop);
-        });
-      }
-    } catch (error) {
-      logError('Capture did not stop cleanly', error);
+    if (flush && this.captureMime !== null && !await this.flushCapture(capture)) {
+      this.captureError ??= 'Не удалось получить конец записи';
     }
-    this.onCaptureStopped = null;
     this.closeCapture();
     if (this.meeting && !this.meeting.isDestroyed()) this.meeting.webContents.setAudioMuted(true);
-    const { stream, meta, file } = this;
-    this.stream = null;
-    this.meta = null;
+    const output = this.output;
+    this.output = null;
     this.since = null;
-    if (stream) await new Promise<void>((resolve) => stream.end(() => resolve()));
-    if (!meta || !file) return;
+    if (!output) return;
+    const { stream, meta, file, identity } = output;
+    const closed = finished(stream, { cleanup: true });
+    stream.end();
     try {
-      writeMeta(this.config.folder, file, { ...meta, finishedAt: Date.now(), status, note });
+      await closed;
+    } catch (error) {
+      this.captureError ??= 'Не удалось полностью записать файл';
+      logError(this.captureError, error);
+    }
+    try {
+      writeMeta(this.config.folder, file, {
+        ...meta, finishedAt: Date.now(), status: this.captureError ? 'partial' : status, note: this.captureError ?? note,
+      }, identity);
     } catch (error) {
       // The video itself is safe; the library shows it as incomplete without this.
       logError('Could not update recording metadata', error);
+    }
+  }
+
+  private async flushCapture(capture: BrowserWindow): Promise<boolean> {
+    if (capture.isDestroyed()) return false;
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      return await new Promise<boolean>((resolve) => {
+        timeout = setTimeout(() => resolve(false), CAPTURE_STOP_TIMEOUT);
+        this.onCaptureStopped = resolve;
+        capture.webContents.send(CAPTURE_CHANNELS.stop);
+      });
+    } catch (error) {
+      logError('Capture did not stop cleanly', error);
+      return false;
+    } finally {
+      clearTimeout(timeout);
+      this.onCaptureStopped = null;
     }
   }
 

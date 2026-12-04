@@ -35,9 +35,10 @@ function passing(error: unknown): boolean {
 
 async function attempt(url: string, options: JsonOptions): Promise<unknown> {
   const maxBytes = options.maxBytes ?? MAX_BYTES;
-  let buffer: ArrayBuffer;
+  const signal = AbortSignal.timeout(options.timeout ?? TIMEOUT);
+  let body = '';
   try {
-    const response = await fetch(url, { headers: options.headers, signal: AbortSignal.timeout(options.timeout ?? TIMEOUT) });
+    const response = await fetch(url, { headers: options.headers, signal });
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
       throw new NetError('status', response.status);
@@ -47,14 +48,29 @@ async function attempt(url: string, options: JsonOptions): Promise<unknown> {
       void response.body?.cancel().catch(() => undefined);
       throw new NetError('size');
     }
-    buffer = await response.arrayBuffer();
+    if (!response.body) throw new NetError('json');
+    const decoder = new TextDecoder();
+    const reader = response.body.getReader();
+    let bytes = 0;
+    try {
+      let chunk = await reader.read();
+      while (!chunk.done) {
+        bytes += chunk.value.byteLength;
+        if (bytes > maxBytes) throw new NetError('size');
+        body += decoder.decode(chunk.value, { stream: true });
+        chunk = await reader.read();
+      }
+    } finally {
+      void reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+    }
+    body += decoder.decode();
   } catch (error) {
     if (error instanceof NetError) throw error;
-    throw new NetError(error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'offline');
+    throw new NetError(signal.aborted ? 'timeout' : 'offline');
   }
-  if (buffer.byteLength > maxBytes) throw new NetError('size');
   try {
-    return JSON.parse(new TextDecoder().decode(buffer)) as unknown;
+    return JSON.parse(body) as unknown;
   } catch {
     throw new NetError('json');
   }

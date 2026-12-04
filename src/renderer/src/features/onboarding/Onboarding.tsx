@@ -92,6 +92,8 @@ export function Onboarding({ settings }: { settings: Settings }) {
                 autoFocus
                 list="groups"
                 value={group}
+                maxLength={40}
+                disabled={busy}
                 placeholder="Например, 231-321"
                 onChange={(event) => setGroup(event.target.value)}
               />
@@ -112,7 +114,7 @@ export function Onboarding({ settings }: { settings: Settings }) {
           {step === 2 && (
             <label className="field">
               <span className="field-label"><UserRound size={16} /> Как тебя подписать в вебинаре</span>
-              <input autoFocus value={nickname} maxLength={60} onChange={(event) => setNickname(event.target.value)} />
+              <input autoFocus value={nickname} maxLength={60} disabled={busy} onChange={(event) => setNickname(event.target.value)} />
               <span className="hint">Это имя увидят преподаватель и одногруппники в списке участников.</span>
             </label>
           )}
@@ -120,7 +122,7 @@ export function Onboarding({ settings }: { settings: Settings }) {
           <ErrorText>{error}</ErrorText>
 
           <div className="onboarding-actions">
-            {step > 0 ? <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={() => setStep(step - 1)}>Назад</Button> : <span />}
+            {step > 0 ? <Button variant="ghost" icon={<ArrowLeft size={16} />} disabled={busy} onClick={() => setStep(step - 1)}>Назад</Button> : <span />}
             <Button type="submit" variant="primary" disabled={!canContinue || busy} icon={step === 2 ? <Check size={16} /> : <ArrowRight size={16} />}>
               {busy ? 'Минутку…' : step === 2 ? 'Готово' : 'Дальше'}
             </Button>

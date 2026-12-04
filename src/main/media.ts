@@ -1,9 +1,10 @@
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { extname } from 'node:path';
 import { Readable } from 'node:stream';
 import { protocol } from 'electron';
 import { MEDIA_SCHEME } from '@shared/api';
-import { insideFolder } from './recordings/library';
+import { insideFolder, recordingInfo } from './recordings/library';
 
 const TYPES: Record<string, string> = { mp4: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' };
 
@@ -31,7 +32,9 @@ export function byteRange(header: string | null, size: number): { start: number;
 export function mediaFile(folder: string, requestUrl: string): string | null {
   try {
     const url = new URL(requestUrl);
-    return url.hostname === 'recording' ? insideFolder(folder, decodeURIComponent(url.pathname.slice(1))) : null;
+    return url.protocol === `${MEDIA_SCHEME}:` && url.host === 'recording'
+      ? insideFolder(folder, decodeURIComponent(url.pathname.slice(1)))
+      : null;
   } catch {
     // Not a URL or a broken percent-escape.
     return null;
@@ -39,29 +42,46 @@ export function mediaFile(folder: string, requestUrl: string): string | null {
 }
 
 /** Serves `media://recording/<file>` from the recordings folder only. */
-export function handleMedia(folder: () => string): void {
-  protocol.handle(MEDIA_SCHEME, async (request) => {
-    const path = mediaFile(folder(), request.url);
-    if (!path) return new Response('Forbidden', { status: 403 });
-    const info = await stat(path).catch(() => null);
-    if (!info?.isFile()) return new Response('Not found', { status: 404 });
-    const size = info.size;
-    const type = TYPES[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream';
-    const range = byteRange(request.headers.get('range'), size);
-    if (range === 'unsatisfiable') return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
-    if (!range) {
-      const body = Readable.toWeb(createReadStream(path)) as ReadableStream<Uint8Array>;
-      return new Response(body, { headers: { 'content-type': type, 'content-length': String(size), 'accept-ranges': 'bytes' } });
+export async function serveMedia(folder: string, request: Request): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });
+  }
+  const path = mediaFile(folder, request.url);
+  if (!path) return new Response(null, { status: 403 });
+  const info = await recordingInfo(path);
+  if (!info) return new Response(null, { status: 404 });
+  // Open the actual file once, keeping range metadata and streamed bytes on the same descriptor.
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const file = await open(path, flags).catch(() => null);
+  if (!file) return new Response(null, { status: 404 });
+  let streaming = false;
+  try {
+    const opened = await file.stat();
+    if (!opened.isFile() || opened.ino !== info.ino || opened.dev !== info.dev) {
+      return new Response(null, { status: 404 });
     }
-    const body = Readable.toWeb(createReadStream(path, range)) as ReadableStream<Uint8Array>;
-    return new Response(body, {
-      status: 206,
-      headers: {
-        'content-type': type,
-        'content-length': String(range.end - range.start + 1),
-        'content-range': `bytes ${range.start}-${range.end}/${size}`,
-        'accept-ranges': 'bytes',
-      },
+    const size = opened.size;
+    const range = request.method === 'GET' ? byteRange(request.headers.get('range'), size) : null;
+    if (range === 'unsatisfiable') {
+      return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
+    }
+    const headers = new Headers({
+      'content-type': TYPES[extname(path).slice(1).toLowerCase()] ?? 'application/octet-stream',
+      'content-length': String(range ? range.end - range.start + 1 : size),
+      'accept-ranges': 'bytes',
     });
-  });
+    if (range) headers.set('content-range', `bytes ${range.start}-${range.end}/${size}`);
+    if (request.method === 'HEAD' || size === 0) return new Response(null, { headers });
+    const stream = file.createReadStream(range ?? { start: 0, end: size - 1 });
+    const body = Readable.toWeb(stream) as ReadableStream<Uint8Array>;
+    const response = new Response(body, { status: range ? 206 : 200, headers });
+    streaming = true;
+    return response;
+  } finally {
+    if (!streaming) await file.close();
+  }
+}
+
+export function handleMedia(folder: () => string): void {
+  protocol.handle(MEDIA_SCHEME, (request) => serveMedia(folder(), request));
 }

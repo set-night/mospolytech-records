@@ -88,7 +88,7 @@ export function SettingsPage({ settings }: { settings: Settings }) {
     }
   }
 
-  const groupChanged = group.trim() !== settings.group;
+  const groupChanged = group.trim() !== settings.group && group.trim().length > 0;
   const nicknameChanged = nickname.trim() !== settings.nickname && nickname.trim().length > 0;
 
   return (
@@ -96,9 +96,9 @@ export function SettingsPage({ settings }: { settings: Settings }) {
       <PageHeader title="Настройки" subtitle="Всё сохраняется сразу" />
       <div className="settings">
         <Row icon={<Users size={18} />} title="Группа" hint="Расписание берётся с rasp.dmami.ru">
-          <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void saveGroup(); }}>
-            <input value={group} onChange={(event) => setGroup(event.target.value)} aria-label="Номер группы" />
-            {groupChanged && <Button type="submit" variant="primary" disabled={checking || !group.trim()}>{checking ? 'Проверяю…' : 'Сохранить'}</Button>}
+          <form className="inline-form" onSubmit={(event) => { event.preventDefault(); if (groupChanged && !checking) void saveGroup(); }}>
+            <input value={group} maxLength={40} disabled={checking} onChange={(event) => setGroup(event.target.value)} aria-label="Номер группы" />
+            {(checking || groupChanged) && <Button type="submit" variant="primary" disabled={checking}>{checking ? 'Проверяю…' : 'Сохранить'}</Button>}
           </form>
         </Row>
         <ErrorText>{groupError}</ErrorText>
@@ -111,7 +111,7 @@ export function SettingsPage({ settings }: { settings: Settings }) {
         </Row>
 
         <Row icon={<UserRound size={18} />} title="Имя в вебинаре" hint="Так тебя увидят в списке участников">
-          <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void save.run({ nickname: nickname.trim() }); }}>
+          <form className="inline-form" onSubmit={(event) => { event.preventDefault(); if (nicknameChanged && !save.busy) void save.run({ nickname: nickname.trim() }); }}>
             <input value={nickname} maxLength={60} onChange={(event) => setNickname(event.target.value)} aria-label="Имя в вебинаре" />
             {nicknameChanged && <Button type="submit" variant="primary" disabled={save.busy}>Сохранить</Button>}
           </form>

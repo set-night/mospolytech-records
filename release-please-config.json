@@ -5,6 +5,8 @@
       "release-type": "node",
       "package-name": "mospolytech-records",
       "include-component-in-tag": false,
+      "draft": true,
+      "force-tag-creation": true,
       "pull-request-title-pattern": "chore(release): v${version}",
       "pull-request-header": "Слейте этот PR, чтобы выпустить новую версию: установщики соберутся сами, а приложения у пользователей обновятся в фоне.",
       "changelog-sections": [

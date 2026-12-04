@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -67,9 +67,25 @@ describe('library', () => {
   });
 
   it('never ends a name with a dot or a space, even after cutting a long subject', () => {
-    const subject = `${'я'.repeat(118)}. . хвост`;
+    const title = 'я'.repeat(106);
+    const subject = `${title}. . хвост`;
     const name = recordingName(lesson('a', 0, { subject, type: '' }), 1, 'mp4');
-    expect(name).toBe(`2026-11-02 09-00 ${'я'.repeat(118)}.mp4`);
+    expect(name).toBe(`2026-11-02 09-00 ${title}.mp4`);
+  });
+
+  it('fits long multibyte names plus collision numbering and metadata on disk', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'mpr-names-'));
+    const name = recordingName(lesson('a', 0, { subject: '📚'.repeat(130), type: 'Практика '.repeat(30) }), 2, 'webm');
+    writeFileSync(join(folder, name), 'video');
+    const file = freePath(folder, name);
+    expect(Buffer.byteLength(`${basename(file)}.json`)).toBeLessThanOrEqual(255);
+    expect(file).not.toContain('\uFFFD');
+    writeFileSync(file, 'video');
+    writeMeta(folder, file, {
+      lessonId: 'a', subject: 'Физика', type: 'Лекция', teacher: '', date: '2026-11-02', startTime: '09:00',
+      endTime: '10:30', link: '', startedAt: base, finishedAt: base, status: 'done', note: null,
+    });
+    expect(existsSync(join(folder, META_DIR, `${basename(file)}.json`))).toBe(true);
   });
 
   it('reads the lesson from the name of a file without metadata', async () => {
@@ -80,6 +96,17 @@ describe('library', () => {
     const [other, named] = await listRecordings(folder, null);
     expect(named).toMatchObject({ subject: 'Химия', type: 'Семинар', date: '2026-10-01', startTime: '12:20', status: 'done' });
     expect(other).toMatchObject({ subject: 'Лекция с телефона', type: '', startTime: '' });
+  });
+
+  it('uses the file timestamp if an imported recording name has an invalid date', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'mpr-invalid-date-'));
+    const file = join(folder, '2026-13-42 09-00 Физика.mp4');
+    writeFileSync(file, 'video');
+    utimesSync(file, base / 1000, base / 1000);
+
+    expect(await listRecordings(folder, null)).toMatchObject([
+      { subject: 'Физика', date: '2026-11-02', startTime: '', startedAt: base },
+    ]);
   });
 
   it('numbers a taken name that has no extension', () => {

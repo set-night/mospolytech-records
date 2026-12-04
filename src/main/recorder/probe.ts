@@ -6,7 +6,7 @@
  * trusted input events, which the room's UI cannot tell from a real user.
  */
 export type Probe =
-  | { state: 'joined'; leaveVisible: boolean }
+  | { state: 'joined' }
   | { state: 'ended' | 'waiting' | 'loading'; text: string }
   | { state: 'fill'; x: number; y: number }
   | { state: 'click'; x: number; y: number; submit: boolean };
@@ -40,8 +40,8 @@ export function probeScript(nickname: string): string {
     const label = (element: Element): string => (element.getAttribute('aria-label') || element.getAttribute('title')
       || (element as HTMLElement).innerText || (element as HTMLInputElement).value || '').trim();
     const buttons = [...document.querySelectorAll('button,[role="button"],a,input[type="submit"]')];
-    const leave = buttons.filter((element) => re('leave').test(label(element)));
-    if (leave.length) return { state: 'joined', leaveVisible: leave.some(visible) };
+    // A room can hide its control bar indefinitely while no one moves the mouse.
+    if (buttons.some((element) => re('leave').test(label(element)))) return { state: 'joined' };
     const snippet = text.replace(/\s+/g, ' ').slice(0, 200);
     if (re('ended').test(text)) return { state: 'ended', text: snippet };
     const field = [...document.querySelectorAll('input')].find((input) => visible(input) && !input.disabled && !input.readOnly

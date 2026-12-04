@@ -65,10 +65,10 @@ describe('getJson', () => {
 
     const chunked = await serve((_request, response) => {
       response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.write('{"big":"');
-      response.end(`${big}"}`);
+      response.write(`{"big":"${big}`);
+      // Leave the stream open: the client must stop as soon as it exceeds the limit.
     });
-    expect((await failure(getJson(chunked.url, { maxBytes: 1000 }))).kind).toBe('size');
+    expect((await failure(getJson(chunked.url, { maxBytes: 1000, timeout: 1000 }))).kind).toBe('size');
     expect(chunked.hits()).toBe(1);
   });
 
@@ -84,6 +84,15 @@ describe('getJson', () => {
     });
     const error = await failure(getJson(url, { timeout: 100, pause: 1 }));
     expect(error.kind).toBe('timeout');
+    expect(hits()).toBe(1);
+  });
+
+  it('also times out when the server starts but does not finish sending JSON', async () => {
+    const { url, hits } = await serve((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.write('{');
+    });
+    expect((await failure(getJson(url, { timeout: 100, pause: 1 }))).kind).toBe('timeout');
     expect(hits()).toBe(1);
   });
 

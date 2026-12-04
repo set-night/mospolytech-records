@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { JOIN_LEAD } from '@shared/types';
 import { describe, expect, it } from 'vitest';
 import { fetchGroups, fetchSchedule, GroupNotFoundError, normalizeGroup, parseSchedule, ScheduleError, webinarUrl } from '../src/main/schedule/dmami';
 import { buildLessons, moscowInstant, slotTime, weekday } from '../src/main/schedule/timetable';
+import { canRecordNow, lessonState } from '../src/renderer/src/features/schedule/lessons';
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
 
@@ -81,6 +83,31 @@ describe('parseSchedule', () => {
     expect(parsed.entries).toHaveLength(1);
     expect(parsed.entries[0]?.link).toBe('https://my.mts-link.ru/j/1/2?a=1&b=2');
   });
+
+  it('keeps valid lessons when a date or grid cell is damaged', () => {
+    const lesson = { sbj: 'Физика', df: '2026-02-23', dt: '2026-02-28' };
+    const parsed = parseSchedule({
+      status: 'ok',
+      group: { title: 'X', dateFrom: '2026-13-01', dateTo: '2026-02-29' },
+      grid: {
+        1: { 1: [lesson, { ...lesson, df: '2026-00-01' }, { ...lesson, sbj: '<b>&nbsp;</b>' }], 2: null },
+        2: null,
+        '2026-02-30': { 1: [lesson] },
+        '2026-02-25': { 1: [{ ...lesson, teacher: 25 }] },
+      },
+    });
+    expect(parsed).toMatchObject({ dateFrom: '2026-02-23', dateTo: '2026-02-28' });
+    expect(buildLessons(parsed).map(({ subject, date, teacher }) => ({ subject, date, teacher }))).toEqual([
+      { subject: 'Физика', date: '2026-02-23', teacher: '' },
+      { subject: 'Физика', date: '2026-02-25', teacher: '' },
+    ]);
+  });
+
+  it('distinguishes an empty grid from a damaged grid with no usable lessons', () => {
+    const response = { status: 'ok', group: { title: 'X' } };
+    expect(parseSchedule({ ...response, grid: { 1: { 1: [] } } }).entries).toEqual([]);
+    expect(() => parseSchedule({ ...response, grid: { 1: { 1: null }, 2: null } })).toThrow(ScheduleError);
+  });
 });
 
 describe('buildLessons', () => {
@@ -113,6 +140,15 @@ describe('buildLessons', () => {
     expect(slotTime(0, 8)).toBeNull();
   });
 
+  it('stops at the last date in the schedule format', () => {
+    const date = '9999-12-31';
+    const lessons = buildLessons({
+      title: 'X', evening: 0, dateFrom: date, dateTo: date,
+      entries: [{ weekday: weekday(date), date: null, slot: 1, from: date, to: date, subject: 'Физика', type: '', teacher: '', rooms: '', link: null }],
+    });
+    expect(lessons.map((lesson) => lesson.date)).toEqual([date]);
+  });
+
   it('builds real lessons in Moscow time', () => {
     const lessons = buildLessons(parseSchedule(fixture('group-231-321.json')));
     expect(lessons.length).toBeGreaterThan(20);
@@ -121,6 +157,16 @@ describe('buildLessons', () => {
       expect(weekday(lesson.date)).toBeLessThanOrEqual(7);
     }
     expect(moscowInstant('2026-11-02', '09:00')).toBe(Date.parse('2026-11-02T06:00:00Z'));
+  });
+});
+
+describe('lesson display', () => {
+  it('offers early recording without marking the lesson as started before the bell', () => {
+    const lesson = buildLessons(parseSchedule(fixture('group-231-321.json'))).find((entry) => entry.link)!;
+    const settings = { disabledSubjects: [] };
+    expect(canRecordNow(lesson, lesson.startsAt - JOIN_LEAD)).toBe(true);
+    expect(lessonState(lesson, settings, lesson.startsAt - JOIN_LEAD)).toBe('record');
+    expect(lessonState(lesson, settings, lesson.startsAt)).toBe('live');
   });
 });
 

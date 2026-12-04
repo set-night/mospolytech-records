@@ -66,4 +66,13 @@ describe('SettingsStore', () => {
     expect(() => store.update({ autoStart: 'yes' })).toThrow();
     expect(() => store.update({ updates: 'bogus' })).toThrow();
   });
+
+  it('preserves saved settings when optional patch values are undefined', () => {
+    const file = join(temp(), 'settings.json');
+    const store = new SettingsStore(file, '/docs/R');
+    store.update({ group: '231-321', notifications: false, disabledSubjects: ['физика'] });
+    expect(store.update({ group: undefined, notifications: undefined, disabledSubjects: undefined, quality: 'high' }))
+      .toMatchObject({ group: '231-321', notifications: false, disabledSubjects: ['физика'], quality: 'high' });
+    expect(new SettingsStore(file, '/docs/R').get()).toEqual(store.get());
+  });
 });

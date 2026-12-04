@@ -22,7 +22,7 @@ export function HomePage({ settings, status, update, onNavigate }: {
   return (
     <div className="page">
       <PageHeader title="Главная" subtitle={capitalize(dayTitle(today))} />
-      <UpdateBanner update={update} status={status} />
+      <UpdateBanner update={update} status={status} mode={settings.updates} />
       <WhatsNew update={update} />
       {status && <StatusCard status={status} />}
       <section className="section">

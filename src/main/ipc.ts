@@ -1,3 +1,5 @@
+import { mkdir } from 'node:fs/promises';
+import { relative } from 'node:path';
 import { app, dialog, ipcMain, shell } from 'electron';
 import { z } from 'zod';
 import type { Api, ApiChannel } from '@shared/api';
@@ -6,7 +8,7 @@ import { chatText } from '@shared/live';
 import { LESSON_BYTES, REPO_URL } from '@shared/types';
 import type { Recorder } from './recorder/recorder';
 import { freeSpace } from './recordings/disk';
-import { insideFolder, listRecordings, trashRecording } from './recordings/library';
+import { insideFolder, listRecordings, recordingInfo, trashRecording } from './recordings/library';
 import { fetchGroups, fetchSchedule, GroupNotFoundError, normalizeGroup } from './schedule/dmami';
 import type { ScheduleService } from './schedule/service';
 import type { SettingsStore } from './settings/store';
@@ -29,12 +31,20 @@ type Handlers = { [K in ApiChannel]: (args: unknown[]) => ReturnType<Api[K]> | A
 
 const text = z.string().min(1).max(1000);
 const groupSchema = z.string().trim().min(1).max(40);
+const filePath = z.string().min(1).max(32_767);
 
 /** Only an absolute file directly inside the recordings folder may cross the boundary. */
-function recordingFile(context: Context, value: unknown): string {
-  const path = insideFolder(context.settings.get().folder, text.parse(value));
+async function recordingFile(folder: string, value: unknown): Promise<string> {
+  const path = insideFolder(folder, filePath.parse(value));
   if (!path) throw new Error('Файл не из папки с записями');
+  if (!(await recordingInfo(path))) throw new Error('Файл записи недоступен');
   return path;
+}
+
+export async function openRecordingsFolder(folder: string): Promise<void> {
+  await mkdir(folder, { recursive: true });
+  const error = await shell.openPath(folder);
+  if (error) throw new Error(error);
 }
 
 let groups: Promise<string[]> | null = null;
@@ -86,25 +96,22 @@ function handlers(context: Context): Handlers {
     watchLesson: () => recorder.watch(),
     sendChat: ([message]) => recorder.sendChat(chatText(message)),
     listRecordings: () => listRecordings(settings.get().folder, recorder.status().file),
-    openFolder: async () => {
-      const error = await shell.openPath(settings.get().folder);
-      if (error) throw new Error(error);
-    },
+    openFolder: () => openRecordingsFolder(settings.get().folder),
     getDiskSpace: async () => {
       const { folder, quality } = settings.get();
       const free = await freeSpace(folder);
       return { free, lessons: free === null ? null : Math.floor(free / LESSON_BYTES[quality]) };
     },
-    showRecording: ([file]) => shell.showItemInFolder(recordingFile(context, file)),
+    showRecording: async ([file]) => shell.showItemInFolder(await recordingFile(settings.get().folder, file)),
     openExternalPlayer: async ([file]) => {
-      const error = await shell.openPath(recordingFile(context, file));
+      const error = await shell.openPath(await recordingFile(settings.get().folder, file));
       if (error) throw new Error(error);
     },
-    trashRecording: async ([file]) => {
-      const path = recordingFile(context, file);
-      if (path === recorder.status().file) throw new Error('Эта запись ещё идёт');
-      await trashRecording(settings.get().folder, path, (target) => shell.trashItem(target));
-    },
+    trashRecording: ([file]) => trashRecording(settings.get().folder, filePath.parse(file), (path) => {
+      const current = recorder.status().file;
+      if (current && !relative(path, current)) throw new Error('Эта запись ещё идёт');
+      return shell.trashItem(path);
+    }),
     openRepo: () => shell.openExternal(REPO_URL),
     showLog: () => shell.showItemInFolder(context.logFile),
     getUpdate: () => updater.state(),
@@ -125,7 +132,7 @@ export function registerIpc(context: Context): void {
   const table = handlers(context);
   for (const channel of API_CHANNELS) {
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
-      if (!context.window.owns(event.sender)) throw new Error('Forbidden');
+      if (!context.window.owns(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error('Forbidden');
       return table[channel](args);
     });
   }

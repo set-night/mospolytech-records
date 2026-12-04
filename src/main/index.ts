@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { app, powerMonitor, shell } from 'electron';
-import { APP_NAME } from '@shared/types';
+import { APP_NAME, type Settings } from '@shared/types';
 import { applyAutoStart, leaveHiddenMark, startedHidden, takeHiddenMark } from './autostart';
-import { registerIpc } from './ipc';
+import { openRecordingsFolder, registerIpc } from './ipc';
 import { initLog, logError, logInfo } from './log';
 import { handleMedia, registerMediaScheme } from './media';
 import { Notifier } from './notifier';
@@ -42,6 +42,13 @@ async function main(): Promise<void> {
 
   const settings = new SettingsStore(join(data, 'settings.json'), defaultFolder(app.getPath('documents')));
   if (settings.damaged) logError(`Settings could not be read, starting from defaults; the old file is kept as ${settings.damaged}`);
+  function rememberUpdate(patch: Pick<Settings, 'seenVersion'> | Pick<Settings, 'announcedVersion'>): void {
+    try {
+      settings.update(patch);
+    } catch (error) {
+      logError('Could not save update history', error);
+    }
+  }
   const schedule = new ScheduleService(join(data, 'schedule.json'), () => settings.get().group);
   const recorder = new Recorder(settings, schedule);
 
@@ -52,7 +59,7 @@ async function main(): Promise<void> {
   const { seenVersion, onboarded } = settings.get();
   const whatsNew = shouldShowWhatsNew(seenVersion, current, onboarded);
   // A fresh install or a step back: nothing to tell, but the next update must know where it came from.
-  if (!whatsNew && seenVersion !== current) settings.update({ seenVersion: current });
+  if (!whatsNew && seenVersion !== current) rememberUpdate({ seenVersion: current });
   const kind = installKind({
     packaged: app.isPackaged,
     platform: process.platform,
@@ -67,7 +74,7 @@ async function main(): Promise<void> {
     mode: () => settings.get().updates,
     busy: () => recorder.status().state !== 'idle',
     whatsNew,
-    onSeen: () => settings.update({ seenVersion: current }),
+    onSeen: () => rememberUpdate({ seenVersion: current }),
   });
   logInfo(`Install kind: ${kind}${whatsNew ? `, updated from ${seenVersion || 'an older version'}` : ''}`);
   const window = new MainWindow();
@@ -79,9 +86,10 @@ async function main(): Promise<void> {
   ));
 
   let quitting = false;
-  async function quit(restart = false): Promise<void> {
+  async function quit(restart = false, quietRestart = false): Promise<void> {
     if (quitting) return;
     quitting = true;
+    const mayInstall = restart || (settings.get().updates === 'auto' && recorder.status().state === 'idle');
     window.release();
     schedule.stop();
     updater.stop();
@@ -92,12 +100,15 @@ async function main(): Promise<void> {
     }
     // A downloaded update is installed on the way out, never during a lesson.
     let installing = false;
-    try {
-      installing = updater.install(restart);
-    } catch (error) {
-      logError('Could not install the update', error);
+    if (mayInstall) {
+      try {
+        installing = updater.install(restart);
+      } catch (error) {
+        logError('Could not install the update', error);
+      }
     }
     if (installing) return;
+    if (quietRestart) takeHiddenMark(hiddenMark);
     // Nothing to install after all: still keep the promise of a restart.
     if (restart) app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE, args: process.argv.slice(1) } : undefined);
     app.exit(0);
@@ -129,7 +140,7 @@ async function main(): Promise<void> {
   const tray = new AppTray({
     open: (page) => window.open(page),
     stop: () => void recorder.stopCurrent(),
-    openFolder: () => void shell.openPath(settings.get().folder),
+    openFolder: () => void openRecordingsFolder(settings.get().folder).catch((error: unknown) => logError('Could not open the recordings folder', error)),
     update: () => {
       if (recorder.status().state === 'idle') void quit(true);
     },
@@ -161,14 +172,14 @@ async function main(): Promise<void> {
     window,
     tray,
     settings: () => settings.get(),
-    announce: (version) => settings.update({ announcedVersion: version }),
+    announce: (version) => rememberUpdate({ announcedVersion: version }),
     installQuietly: () => {
       try {
         leaveHiddenMark(hiddenMark);
       } catch (error) {
         logError('Could not leave the mark for a hidden restart', error);
       }
-      void quit(true);
+      void quit(true, true);
     },
   });
   let scheduleError: string | null = null;
